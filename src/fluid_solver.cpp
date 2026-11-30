@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <omp.h>
 
 namespace {
@@ -235,7 +234,6 @@ void FluidSolver::correctDensity() {
         // Neighbors are missing at the free surface. Only constrain compression.
         p.lambda = -std::max(0.0, p.density - 1) / (denominator + 0.10);
     }
-    #pragma omp parallel for 
     for (int i = 0; i < pairs.size(); i++) {
         auto& pair = pairs[i];
         auto& p = fluidParticles[pair.p];
@@ -275,7 +273,9 @@ void FluidSolver::step() {
     if (frame > 0 && frame % LAYER_RELEASE_SPEED == 0 && frame < NUM_PARTICLE_LAYERS * LAYER_RELEASE_SPEED) {
         releaseLayer();
     }
-    for (auto& p : fluidParticles) {
+    #pragma omp parallel for 
+    for (int i = 0; i < fluidParticles.size(); i++) {
+        auto& p = fluidParticles[i];
         p.oldX = p.x;
         p.oldY = p.y;
         p.oldZ = p.z;
@@ -294,7 +294,9 @@ void FluidSolver::step() {
 
     const double eps = 1e-8;
     const double minimumDistance = sphere.radius + radius - eps;
-    for (auto& p : fluidParticles) {
+    #pragma omp parallel for 
+    for (int i = 0; i < fluidParticles.size(); i++) {
+        auto& p = fluidParticles[i];
         p.vx = (p.x - p.oldX) / dt;
         p.vy = (p.y - p.oldY) / dt;
         p.vz = (p.z - p.oldZ) / dt;
