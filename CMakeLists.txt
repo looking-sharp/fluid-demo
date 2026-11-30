@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(OpenGL REQUIRED)
+find_package(OpenMP REQUIRED)
 set(GLFW_BUILD_DOCS OFF)
 set(GLFW_BUILD_EXAMPLES OFF)
 set(GLFW_BUILD_TESTS OFF)
@@ -13,7 +14,7 @@ set(GLFW_INSTALL OFF)
 add_subdirectory(glfw-3.5.1)
 
 add_executable(fluid_demo src/main.cpp src/fluid_solver.cpp src/fluid_solver.h)
-target_link_libraries(fluid_demo PRIVATE glfw OpenGL::GL)
+target_link_libraries(fluid_demo PRIVATE glfw OpenGL::GL OpenMP::OpenMP_CXX)
 
 if(APPLE AND CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
     include(CheckIncludeFileCXX)

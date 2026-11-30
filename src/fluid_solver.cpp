@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iostream>
+#include <omp.h>
 
 namespace {
 double squaredLength(double x, double y, double z) {
@@ -10,6 +12,22 @@ double squaredLength(double x, double y, double z) {
 
 double clampToWall(double value, double radius, double extent) {
     return std::min(extent - radius, std::max(radius, value));
+}
+/**
+ * @brief fast inverse square root calculation
+ * @param number number to inverse sqrt
+ * @return the approx inverse sqrt of that number
+ */
+float inverse_sqrt(float number)
+{
+    const float threehalfs = 1.5F;
+    float x2 = number * 0.5F;
+    float y = number;
+    long i = *(long*)&y;
+    i = 0x5f3759df - (i >> 1);
+    y = *(float*)&i;
+    y = y * (threehalfs - (x2 * y * y));
+    return y;
 }
 }
 
@@ -162,8 +180,10 @@ double FluidSolver::measureDensity() {
                 p.density += kernel;
                 q.density += kernel;
                 if (d2 < 1e-18) continue;
-                const double d = std::sqrt(d2), gap = support - d;
-                const double grad = gradientWeight * (gap * gap) / d;
+                const double invD = inverse_sqrt(d2);
+                const double d = d2 * invD;
+                const double gap = support - d;
+                const double grad = gradientWeight * (gap * gap) * invD;
                 const double gx = grad * dx, gy = grad * dy, gz = grad * dz;
                 const double squared = squaredLength(gx, gy, gz);
                 p.gx += gx;
@@ -186,8 +206,10 @@ double FluidSolver::measureDensity() {
             if (d2 >= h2 || d2 < 1e-18) continue;
             const double kernel = densityWeight * std::pow(h2 - d2, 3);
             p.density += kernel;
-            const double d = std::sqrt(d2), gap = support - d;
-            const double grad = gradientWeight * (gap * gap) / d;
+            const double invD = inverse_sqrt(d2);
+            const double d = d2 * invD;
+            const double gap = support - d;
+            const double grad = gradientWeight * (gap * gap) * invD;
             const double gx = grad * dx, gy = grad * dy, gz = grad * dz;
             const double squared = squaredLength(gx, gy, gz);
             p.gx += gx;
@@ -206,12 +228,16 @@ double FluidSolver::measureDensity() {
 }
 
 void FluidSolver::correctDensity() {
-    for (auto& p : fluidParticles) {
+    #pragma omp parallel for 
+    for(int i = 0; i < fluidParticles.size(); i++) {
+        auto& p = fluidParticles[i];
         const double denominator = squaredLength(p.gx, p.gy, p.gz) + p.otherGradientSq;
         // Neighbors are missing at the free surface. Only constrain compression.
         p.lambda = -std::max(0.0, p.density - 1) / (denominator + 0.10);
     }
-    for (const auto& pair : pairs) {
+    #pragma omp parallel for 
+    for (int i = 0; i < pairs.size(); i++) {
+        auto& pair = pairs[i];
         auto& p = fluidParticles[pair.p];
         auto& q = fluidParticles[pair.q];
         const double pressure = -0.00008 * std::pow(pair.kernel / referenceKernel, 4);
@@ -224,7 +250,9 @@ void FluidSolver::correctDensity() {
         q.dz -= pair.gz * factor;
     }
     // Fluid-boundary corrections
-    for (const auto& pair : boundaryPairs) {
+    #pragma omp parallel for 
+    for (int i = 0; i < boundaryPairs.size(); i++) {
+        auto& pair = boundaryPairs[i];
         auto& p = fluidParticles[pair.p];
         const double pressure = -0.00008 * std::pow(pair.kernel / referenceKernel, 4);
         const double factor = p.lambda + pressure;
@@ -232,7 +260,9 @@ void FluidSolver::correctDensity() {
         p.dy += pair.gy * factor;
         p.dz += pair.gz * factor;
     }
-    for (auto& p : fluidParticles) {
+    #pragma omp parallel for 
+    for (int i = 0; i < fluidParticles.size(); i++) {
+        auto& p = fluidParticles[i];
         p.x += p.dx;
         p.y += p.dy;
         p.z += p.dz;
@@ -255,7 +285,7 @@ void FluidSolver::step() {
         p.z += p.vz * dt;
         confine(p);
     }
-    for (int iteration = 0; iteration < 6; ++iteration) {
+    for (int iteration = 0; iteration < 3; ++iteration) {
         measureDensity();
         correctDensity();
     }
