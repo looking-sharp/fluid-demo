@@ -1,0 +1,67 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+struct FluidParticle {
+    double x = 0, y = 0, z = 0;
+    double vx = 0, vy = 0, vz = 0;
+    bool touched = false;
+
+private:
+    friend class FluidSolver;
+    double oldX = 0, oldY = 0, oldZ = 0;
+    double density = 0, lambda = 0;
+    double gx = 0, gy = 0, gz = 0, otherGradientSq = 0;
+    double dx = 0, dy = 0, dz = 0;
+};
+
+struct FluidBox {
+    double width, height, depth;
+};
+
+struct FluidSphere {
+    double x, y, z, radius;
+};
+
+class FluidSolver {
+public:
+    FluidSolver();
+    void reset();
+    void step();
+
+    const FluidBox box{2.50, 2.30, 1.75};
+    const FluidSphere sphere{1.22, 0.74, 0.86, 0.37};
+    const double radius = 0.045;
+    const double dt = 1.0 / 75.0;
+    const double duration = 4.0;
+    double time = 0;
+    std::vector<FluidParticle> particles;
+
+    int contactCount() const { return contacts; }
+    int boundaryErrors() const { return errors; }
+    double maxCompression() const { return compression; }
+    double peakCompression() const { return peak; }
+
+private:
+    struct Pair {
+        std::size_t p, q;
+        double gx, gy, gz, kernel;
+    };
+
+    void releaseLayer();
+    void confine(FluidParticle& p);
+    double measureDensity();
+    void correctDensity();
+
+    const double spacing = 0.108;
+    const double support = 1.9 * spacing;
+    double densityWeight, gradientWeight, selfDensity, referenceKernel;
+    int gridWidth, gridLayer;
+    std::array<int, 27> neighborOffsets;
+    std::vector<std::vector<std::size_t>> grid;
+    std::vector<Pair> pairs;
+    int frame = 0, contacts = 0, errors = 0;
+    double compression = 0, peak = 0;
+};
