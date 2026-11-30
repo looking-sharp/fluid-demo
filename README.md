@@ -1,4 +1,4 @@
-# fluid_demo
+# fluidDemo
 
 ## Building
 
@@ -36,4 +36,4 @@ make
 
 ### Windows
 
-Open the generated Visual Studio solution file (`.sln` or `.slnx`) in the build directory. Build by right-clicking on `fluid_demo` in the Solution Explorer and selecting "Build".
+Open the generated Visual Studio solution file (`.sln` or `.slnx`) in the build directory. Build by right-clicking on `fluidDemo` in the Solution Explorer and selecting "Build".
