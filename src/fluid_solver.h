@@ -36,6 +36,12 @@ public:
     const double radius = 0.045;
     const double dt = 1.0 / 75.0;
     const double duration = 4.0;
+
+    int PARTICLE_LAYER_ROWS = 6;
+    int PARTICLE_LAYER_COLS = 6;
+    int NUM_PARTICLE_LAYERS = 16;
+    int LAYER_RELEASE_SPEED = 5;
+
     double time = 0;
     std::vector<FluidParticle> particles;
 

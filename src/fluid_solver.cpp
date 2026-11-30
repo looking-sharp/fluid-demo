@@ -58,13 +58,16 @@ void FluidSolver::reset() {
     releaseLayer();
 }
 
+/**
+ * @brief creates and releases a single layer of fluid particles 
+ */
 void FluidSolver::releaseLayer() {
-    for (int i = 0; i < 6; ++i) {
-        for (int j = 0; j < 6; ++j) {
+    for (int i = 0; i < PARTICLE_LAYER_ROWS; ++i) {
+        for (int j = 0; j < PARTICLE_LAYER_COLS; ++j) {
             FluidParticle p;
-            p.x = 1.28 + (i - 2.5) * spacing;
+            p.x = box.width / 2.0 + (i - (PARTICLE_LAYER_ROWS - 1) / 2.0) * spacing;
             p.y = 2.17;
-            p.z = 0.89 + (j - 2.5) * spacing;
+            p.z = box.depth / 2.0 + (j - (PARTICLE_LAYER_COLS - 1) / 2.0) * spacing;
             p.vy = -1.35;
             particles.push_back(p);
         }
@@ -167,7 +170,7 @@ void FluidSolver::correctDensity() {
 
 void FluidSolver::step() {
     if (frame >= std::lround(duration / dt)) return;
-    if (frame > 0 && frame % 5 == 0 && frame < 16 * 5) {
+    if (frame > 0 && frame % LAYER_RELEASE_SPEED == 0 && frame < NUM_PARTICLE_LAYERS * LAYER_RELEASE_SPEED) {
         releaseLayer();
     }
     for (auto& p : particles) {
