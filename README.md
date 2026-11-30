@@ -37,3 +37,19 @@ make
 ### Windows
 
 Open the generated Visual Studio solution file (`.sln` or `.slnx`) in the build directory. Build by right-clicking on `fluidDemo` in the Solution Explorer and selecting "Build".
+
+## Running the Program
+
+The program takes a single command-line argument, which is the path to a PLY file. You can run the program from the command line as follows:
+
+```bash
+./fluid_demo
+```
+
+You may also run the program in an IDE of your choice. Be sure to set command line arguments there.
+
+
+### Controls
+
+- Left-click and drag or arrow keys to rotate view.
+- B to toggle boundry particle rendering
