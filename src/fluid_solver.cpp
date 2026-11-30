@@ -48,11 +48,50 @@ FluidSolver::FluidSolver() {
             }
         }
     }
+    createBoundaryParticles();
     reset();
 }
 
+/**
+ * @brief Creates the boundry particles around the box for better collision
+ */
+void FluidSolver::createBoundaryParticles() {
+    boundaryParticles.clear();
+    const int layers = 2;   // Number of layers extending outside each wall
+
+    // X-facing walls
+    for (int k = 1; k <= layers; ++k) {
+        for (double y = 0; y <= box.height; y += spacing) {
+            for (double z = 0; z <= box.depth; z += spacing) {
+                boundaryParticles.push_back({radius - k * spacing, y, z});
+                boundaryParticles.push_back({box.width - radius + k * spacing, y, z});
+            }
+        }
+    }
+
+    // Y-facing walls
+    for (int k = 1; k <= layers; ++k) {
+        for (double x = 0; x <= box.width; x += spacing) {
+            for (double z = 0; z <= box.depth; z += spacing) {
+                boundaryParticles.push_back({x, radius - k * spacing, z});
+                boundaryParticles.push_back({x, box.height - radius + k * spacing, z});
+            }
+        }
+    }
+
+    // Z-facing walls
+    for (int k = 1; k <= layers; ++k) {
+        for (double x = 0; x <= box.width; x += spacing) {
+            for (double y = 0; y <= box.height; y += spacing) {
+                boundaryParticles.push_back({x, y, radius - k * spacing});
+                boundaryParticles.push_back({x, y, box.depth - radius + k * spacing});
+            }
+        }
+    }
+}
+
 void FluidSolver::reset() {
-    particles.clear();
+    fluidParticles.clear();
     frame = contacts = errors = 0;
     time = compression = peak = 0;
     releaseLayer();
@@ -69,11 +108,15 @@ void FluidSolver::releaseLayer() {
             p.y = 2.17;
             p.z = box.depth / 2.0 + (j - (PARTICLE_LAYER_COLS - 1) / 2.0) * spacing;
             p.vy = -1.35;
-            particles.push_back(p);
+            fluidParticles.push_back(p);
         }
     }
 }
 
+/**
+ * @brief corrects fluid particle position based on collisions with wall and sphere
+ * @param p particle to correct positions for
+ */
 void FluidSolver::confine(FluidParticle& p) {
     const double dx = p.x - sphere.x, dy = p.y - sphere.y, dz = p.z - sphere.z;
     const double distance = std::sqrt(squaredLength(dx, dy, dz));
@@ -99,8 +142,9 @@ double FluidSolver::measureDensity() {
         cell.clear();
     }
     pairs.clear();
-    for (std::size_t i = 0; i < particles.size(); ++i) {
-        auto& p = particles[i];
+    boundaryPairs.clear();
+    for (std::size_t i = 0; i < fluidParticles.size(); ++i) {
+        auto& p = fluidParticles[i];
         p.density = selfDensity;
         p.gx = p.gy = p.gz = p.otherGradientSq = 0;
         p.dx = p.dy = p.dz = 0;
@@ -110,7 +154,7 @@ double FluidSolver::measureDensity() {
         // Earlier particles are already in the grid, so each pair contributes once.
         for (int offset : neighborOffsets) {
             for (std::size_t j : grid[cell + offset]) {
-                auto& q = particles[j];
+                auto& q = fluidParticles[j];
                 const double dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z;
                 const double d2 = squaredLength(dx, dy, dz);
                 if (d2 >= h2) continue;
@@ -133,24 +177,43 @@ double FluidSolver::measureDensity() {
                 pairs.push_back({i, j, gx, gy, gz, kernel});
             }
         }
+        // Contributions from stationary boundary particles
+        for (const auto& b : boundaryParticles) {
+            const double dx = p.x - b.x;
+            const double dy = p.y - b.y;
+            const double dz = p.z - b.z;
+            const double d2 = squaredLength(dx, dy, dz);
+            if (d2 >= h2 || d2 < 1e-18) continue;
+            const double kernel = densityWeight * std::pow(h2 - d2, 3);
+            p.density += kernel;
+            const double d = std::sqrt(d2), gap = support - d;
+            const double grad = gradientWeight * (gap * gap) / d;
+            const double gx = grad * dx, gy = grad * dy, gz = grad * dz;
+            const double squared = squaredLength(gx, gy, gz);
+            p.gx += gx;
+            p.gy += gy;
+            p.gz += gz;
+            p.otherGradientSq += squared;
+            boundaryPairs.push_back({i, gx, gy, gz, kernel});
+        }
         grid[cell].push_back(i);
     }
     double maximum = 0;
-    for (const auto& p : particles) {
+    for (const auto& p : fluidParticles) {
         maximum = std::max(maximum, p.density - 1);
     }
     return maximum;
 }
 
 void FluidSolver::correctDensity() {
-    for (auto& p : particles) {
+    for (auto& p : fluidParticles) {
         const double denominator = squaredLength(p.gx, p.gy, p.gz) + p.otherGradientSq;
         // Neighbors are missing at the free surface. Only constrain compression.
         p.lambda = -std::max(0.0, p.density - 1) / (denominator + 0.10);
     }
     for (const auto& pair : pairs) {
-        auto& p = particles[pair.p];
-        auto& q = particles[pair.q];
+        auto& p = fluidParticles[pair.p];
+        auto& q = fluidParticles[pair.q];
         const double pressure = -0.00008 * std::pow(pair.kernel / referenceKernel, 4);
         const double factor = p.lambda + q.lambda + pressure;
         p.dx += pair.gx * factor;
@@ -160,7 +223,16 @@ void FluidSolver::correctDensity() {
         q.dy -= pair.gy * factor;
         q.dz -= pair.gz * factor;
     }
-    for (auto& p : particles) {
+    // Fluid-boundary corrections
+    for (const auto& pair : boundaryPairs) {
+        auto& p = fluidParticles[pair.p];
+        const double pressure = -0.00008 * std::pow(pair.kernel / referenceKernel, 4);
+        const double factor = p.lambda + pressure;
+        p.dx += pair.gx * factor;
+        p.dy += pair.gy * factor;
+        p.dz += pair.gz * factor;
+    }
+    for (auto& p : fluidParticles) {
         p.x += p.dx;
         p.y += p.dy;
         p.z += p.dz;
@@ -173,7 +245,7 @@ void FluidSolver::step() {
     if (frame > 0 && frame % LAYER_RELEASE_SPEED == 0 && frame < NUM_PARTICLE_LAYERS * LAYER_RELEASE_SPEED) {
         releaseLayer();
     }
-    for (auto& p : particles) {
+    for (auto& p : fluidParticles) {
         p.oldX = p.x;
         p.oldY = p.y;
         p.oldZ = p.z;
@@ -183,7 +255,7 @@ void FluidSolver::step() {
         p.z += p.vz * dt;
         confine(p);
     }
-    for (int iteration = 0; iteration < 3; ++iteration) {
+    for (int iteration = 0; iteration < 6; ++iteration) {
         measureDensity();
         correctDensity();
     }
@@ -192,7 +264,7 @@ void FluidSolver::step() {
 
     const double eps = 1e-8;
     const double minimumDistance = sphere.radius + radius - eps;
-    for (auto& p : particles) {
+    for (auto& p : fluidParticles) {
         p.vx = (p.x - p.oldX) / dt;
         p.vy = (p.y - p.oldY) / dt;
         p.vz = (p.z - p.oldZ) / dt;
@@ -206,8 +278,8 @@ void FluidSolver::step() {
     }
     // Apply XSPH from a common velocity snapshot, after all pair contributions.
     for (const auto& pair : pairs) {
-        auto& p = particles[pair.p];
-        auto& q = particles[pair.q];
+        auto& p = fluidParticles[pair.p];
+        auto& q = fluidParticles[pair.q];
         const double weight = 0.035 * pair.kernel;
         const double dx = weight * (q.vx - p.vx);
         const double dy = weight * (q.vy - p.vy);
@@ -219,7 +291,7 @@ void FluidSolver::step() {
         q.dy -= dy;
         q.dz -= dz;
     }
-    for (auto& p : particles) {
+    for (auto& p : fluidParticles) {
         p.vx += p.dx;
         p.vy += p.dy;
         p.vz += p.dz;

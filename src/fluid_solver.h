@@ -25,6 +25,10 @@ struct FluidSphere {
     double x, y, z, radius;
 };
 
+struct BoundaryParticle {
+    double x, y, z;
+};
+
 class FluidSolver {
 public:
     FluidSolver();
@@ -43,7 +47,8 @@ public:
     int LAYER_RELEASE_SPEED = 5;
 
     double time = 0;
-    std::vector<FluidParticle> particles;
+    std::vector<FluidParticle> fluidParticles;
+    std::vector<BoundaryParticle> boundaryParticles;
 
     int contactCount() const { return contacts; }
     int boundaryErrors() const { return errors; }
@@ -55,7 +60,12 @@ private:
         std::size_t p, q;
         double gx, gy, gz, kernel;
     };
+    struct BoundaryPair {
+        std::size_t p;
+        double gx, gy, gz, kernel;
+    };
 
+    void createBoundaryParticles();
     void releaseLayer();
     void confine(FluidParticle& p);
     double measureDensity();
@@ -68,6 +78,7 @@ private:
     std::array<int, 27> neighborOffsets;
     std::vector<std::vector<std::size_t>> grid;
     std::vector<Pair> pairs;
+    std::vector<BoundaryPair> boundaryPairs;
     int frame = 0, contacts = 0, errors = 0;
     double compression = 0, peak = 0;
 };

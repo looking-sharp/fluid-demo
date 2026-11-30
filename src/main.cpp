@@ -11,6 +11,7 @@
 
 namespace {
 constexpr double pi = 3.14159265358979323846;
+bool RENDER_BOUNDRY_PARTICLES = false;
 
 struct Demo {
     FluidSolver sim;
@@ -42,6 +43,7 @@ void keyPressed(GLFWwindow* window, int key, int, int action, int) {
         case GLFW_KEY_UP:    rotate(demo, 0, 0.08); return;
         case GLFW_KEY_DOWN:  rotate(demo, 0, -0.08); return;
         case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(window, GLFW_TRUE); return;
+        case GLFW_KEY_B: RENDER_BOUNDRY_PARTICLES = !RENDER_BOUNDRY_PARTICLES; return;
     }
     if (action != GLFW_PRESS || (key != GLFW_KEY_R && key != GLFW_KEY_SPACE)) return;
     if (key == GLFW_KEY_R || finished(demo.sim)) {
@@ -158,11 +160,17 @@ void draw(GLFWwindow* window, const Demo& demo, GLuint obstacleMesh, GLuint bead
 
     drawTank(box);
     glEnable(GL_LIGHTING);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor3ub(204, 157, 106);
     const auto& sphere = sim.sphere;
     drawSphere(obstacleMesh, sphere.x, sphere.y, sphere.z, sphere.radius);
     glColor3ub(65, 210, 227);
-    for (const auto& p : sim.particles) drawSphere(beadMesh, p.x, p.y, p.z, sim.radius);
+    for (const auto& p : sim.fluidParticles) drawSphere(beadMesh, p.x, p.y, p.z, sim.radius);
+    if (RENDER_BOUNDRY_PARTICLES) {
+        glColor4ub(255, 140, 50, 32);
+        for (const auto& p : sim.boundaryParticles) drawSphere(beadMesh, p.x, p.y, p.z, sim.radius / 1.5f);
+    }
     glfwSwapBuffers(window);
 }
 
@@ -174,7 +182,7 @@ void updateTitle(GLFWwindow* window, const Demo& demo) {
     std::snprintf(title, sizeof(title),
         "Water Around an Obstacle | %.2f s | %zu particles | %d touched | %d boundary errors"
         " | %.1f%% compression | %s | R restart | Drag/arrows rotate",
-        sim.time, sim.particles.size(), sim.contactCount(), sim.boundaryErrors(),
+        sim.time, sim.fluidParticles.size(), sim.contactCount(), sim.boundaryErrors(),
         100 * sim.maxCompression(), action);
     glfwSetWindowTitle(window, title);
 }
