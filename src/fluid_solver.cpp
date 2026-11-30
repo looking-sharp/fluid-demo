@@ -74,7 +74,7 @@ FluidSolver::FluidSolver() {
  */
 void FluidSolver::createBoundaryParticles() {
     boundaryParticles.clear();
-    const int layers = 2;   // Number of layers extending outside each wall
+    const int layers = 1;   // Number of layers extending outside each wall
 
     // X-facing walls
     for (int k = 1; k <= layers; ++k) {
