@@ -2,7 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <omp.h>
+#include <cstdint>
+#include <cstring>
 
 namespace {
 double squaredLength(double x, double y, double z) {
@@ -12,21 +13,16 @@ double squaredLength(double x, double y, double z) {
 double clampToWall(double value, double radius, double extent) {
     return std::min(extent - radius, std::max(radius, value));
 }
-/**
- * @brief fast inverse square root calculation
- * @param number number to inverse sqrt
- * @return the approx inverse sqrt of that number
- */
-float inverse_sqrt(float number)
-{
-    const float threehalfs = 1.5F;
-    float x2 = number * 0.5F;
-    float y = number;
-    long i = *(long*)&y;
-    i = 0x5f3759df - (i >> 1);
-    y = *(float*)&i;
-    y = y * (threehalfs - (x2 * y * y));
-    return y;
+
+float inverse_sqrt(float number) {
+    // Retain the original approximation on both 32-bit and 64-bit hosts.
+    std::uint32_t bits;
+    static_assert(sizeof(bits) == sizeof(number), "Expected a 32-bit float");
+    std::memcpy(&bits, &number, sizeof(bits));
+    bits = 0x5f3759dfu - (bits >> 1);
+    float estimate;
+    std::memcpy(&estimate, &bits, sizeof(estimate));
+    return estimate * (1.5f - 0.5f * number * estimate * estimate);
 }
 }
 
@@ -69,6 +65,12 @@ FluidSolver::FluidSolver() {
     reset();
 }
 
+int FluidSolver::gridCell(double x, double y, double z) const {
+    return (1 + static_cast<int>(std::floor(x / support))) +
+           (1 + static_cast<int>(std::floor(y / support))) * gridWidth +
+           (1 + static_cast<int>(std::floor(z / support))) * gridLayer;
+}
+
 /**
  * @brief Creates the boundry particles around the box for better collision
  */
@@ -105,6 +107,66 @@ void FluidSolver::createBoundaryParticles() {
             }
         }
     }
+    boundaryGrid.resize(grid.size());
+    for (std::size_t i = 0; i < boundaryParticles.size(); ++i) {
+        const auto& b = boundaryParticles[i];
+        boundaryGrid[gridCell(b.x, b.y, b.z)].push_back(i);
+    }
+}
+
+bool FluidSolver::overlapsRelease(const FluidSource& center, const FluidSphere& sphere) const {
+    const double dx = std::max(0.0, std::abs(center.x - sphere.x) - (layerRows - 1) * spacing / 2);
+    const double dz = std::max(0.0, std::abs(center.z - sphere.z) - (layerCols - 1) * spacing / 2);
+    const double clearance = sphere.radius + radius;
+    return squaredLength(dx, center.y - sphere.y, dz) < clearance * clearance;
+}
+
+bool FluidSolver::setSourcePosition(double x, double y, double z) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    FluidSource next{clampToWall(x, radius + (layerRows - 1) * spacing / 2, box.width),
+                     clampToWall(y, radius, box.height),
+                     clampToWall(z, radius + (layerCols - 1) * spacing / 2, box.depth)};
+    if ((next.x == releaseCenter.x && next.y == releaseCenter.y && next.z == releaseCenter.z) ||
+        overlapsRelease(next, obstacle)) return false;
+    releaseCenter = next;
+    reset();
+    return true;
+}
+
+bool FluidSolver::setSpherePosition(double x, double y, double z) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
+    // Leave one bead diameter between the sphere surface and each wall.
+    const double margin = obstacle.radius + 2 * radius;
+    FluidSphere next{clampToWall(x, margin, box.width), clampToWall(y, margin, box.height),
+                     clampToWall(z, margin, box.depth), obstacle.radius};
+    if ((next.x == obstacle.x && next.y == obstacle.y && next.z == obstacle.z) ||
+        overlapsRelease(releaseCenter, next)) return false;
+    obstacle = next;
+    reset();
+    return true;
+}
+
+bool FluidSolver::setReleaseLayers(int layers) {
+    const int steps = static_cast<int>(std::lround(duration / dt));
+    if (layers == releaseLayers || layers < 1 || layers > (steps + releaseInterval - 1) / releaseInterval)
+        return false;
+    releaseLayers = layers;
+    reset();
+    return true;
+}
+
+bool FluidSolver::setIterations(int count) {
+    if (count < 1 || count == iterations) return false;
+    iterations = count;
+    reset();
+    return true;
+}
+
+bool FluidSolver::setGravity(double acceleration) {
+    if (!std::isfinite(acceleration) || acceleration < 0 || acceleration == gravity) return false;
+    gravity = acceleration;
+    reset();
+    return true;
 }
 
 void FluidSolver::reset() {
@@ -118,12 +180,12 @@ void FluidSolver::reset() {
  * @brief creates and releases a single layer of fluid particles 
  */
 void FluidSolver::releaseLayer() {
-    for (int i = 0; i < PARTICLE_LAYER_ROWS; ++i) {
-        for (int j = 0; j < PARTICLE_LAYER_COLS; ++j) {
+    for (int i = 0; i < layerRows; ++i) {
+        for (int j = 0; j < layerCols; ++j) {
             FluidParticle p;
-            p.x = box.width / 2.0 + (i - (PARTICLE_LAYER_ROWS - 1) / 2.0) * spacing;
-            p.y = 2.17;
-            p.z = box.depth / 2.0 + (j - (PARTICLE_LAYER_COLS - 1) / 2.0) * spacing;
+            p.x = releaseCenter.x + (i - (layerRows - 1) / 2.0) * spacing;
+            p.y = releaseCenter.y;
+            p.z = releaseCenter.z + (j - (layerCols - 1) / 2.0) * spacing;
             p.vy = -1.35;
             fluidParticles.push_back(p);
         }
@@ -135,18 +197,15 @@ void FluidSolver::releaseLayer() {
  * @param p particle to correct positions for
  */
 void FluidSolver::confine(FluidParticle& p) {
-    const double dx = p.x - sphere.x, dy = p.y - sphere.y, dz = p.z - sphere.z;
+    const double dx = p.x - obstacle.x, dy = p.y - obstacle.y, dz = p.z - obstacle.z;
     const double distance = std::sqrt(squaredLength(dx, dy, dz));
-    const double clearance = sphere.radius + radius;
+    const double clearance = obstacle.radius + radius;
     if (distance < clearance) {
         const double factor = distance == 0 ? 0 : clearance / distance;
-        p.x = sphere.x + dx * factor;
-        p.y = sphere.y + (distance == 0 ? clearance : dy * factor);
-        p.z = sphere.z + dz * factor;
-        if (!p.touched) {
-            p.touched = true;
-            ++contacts;
-        }
+        p.x = obstacle.x + dx * factor;
+        p.y = obstacle.y + (distance == 0 ? clearance : dy * factor);
+        p.z = obstacle.z + dz * factor;
+        p.touched = true;
     }
     p.x = clampToWall(p.x, radius, box.width);
     p.y = clampToWall(p.y, radius, box.height);
@@ -165,9 +224,7 @@ double FluidSolver::measureDensity() {
         p.density = selfDensity;
         p.gx = p.gy = p.gz = p.otherGradientSq = 0;
         p.dx = p.dy = p.dz = 0;
-        const int cell = (1 + static_cast<int>(std::floor(p.x / support))) +
-                         (1 + static_cast<int>(std::floor(p.y / support))) * gridWidth +
-                         (1 + static_cast<int>(std::floor(p.z / support))) * gridLayer;
+        const int cell = gridCell(p.x, p.y, p.z);
         // Earlier particles are already in the grid, so each pair contributes once.
         for (int offset : neighborOffsets) {
             for (std::size_t j : grid[cell + offset]) {
@@ -175,7 +232,8 @@ double FluidSolver::measureDensity() {
                 const double dx = p.x - q.x, dy = p.y - q.y, dz = p.z - q.z;
                 const double d2 = squaredLength(dx, dy, dz);
                 if (d2 >= h2) continue;
-                const double kernel = densityWeight * std::pow(h2 - d2, 3);
+                const double gap2 = h2 - d2;
+                const double kernel = densityWeight * gap2 * gap2 * gap2;
                 p.density += kernel;
                 q.density += kernel;
                 if (d2 < 1e-18) continue;
@@ -196,26 +254,25 @@ double FluidSolver::measureDensity() {
                 pairs.push_back({i, j, gx, gy, gz, kernel});
             }
         }
-        // Contributions from stationary boundary particles
-        for (const auto& b : boundaryParticles) {
-            const double dx = p.x - b.x;
-            const double dy = p.y - b.y;
-            const double dz = p.z - b.z;
-            const double d2 = squaredLength(dx, dy, dz);
-            if (d2 >= h2 || d2 < 1e-18) continue;
-            const double kernel = densityWeight * std::pow(h2 - d2, 3);
-            p.density += kernel;
-            const double invD = inverse_sqrt(d2);
-            const double d = d2 * invD;
-            const double gap = support - d;
-            const double grad = gradientWeight * (gap * gap) * invD;
-            const double gx = grad * dx, gy = grad * dy, gz = grad * dz;
-            const double squared = squaredLength(gx, gy, gz);
-            p.gx += gx;
-            p.gy += gy;
-            p.gz += gz;
-            p.otherGradientSq += squared;
-            boundaryPairs.push_back({i, gx, gy, gz, kernel});
+        for (int offset : neighborOffsets) {
+            for (std::size_t j : boundaryGrid[cell + offset]) {
+                const auto& b = boundaryParticles[j];
+                const double dx = p.x - b.x, dy = p.y - b.y, dz = p.z - b.z;
+                const double d2 = squaredLength(dx, dy, dz);
+                if (d2 >= h2 || d2 < 1e-18) continue;
+                const double gap2 = h2 - d2;
+                const double kernel = densityWeight * gap2 * gap2 * gap2;
+                p.density += kernel;
+                const double invD = inverse_sqrt(d2);
+                const double gap = support - d2 * invD;
+                const double grad = gradientWeight * (gap * gap) * invD;
+                const double gx = grad * dx, gy = grad * dy, gz = grad * dz;
+                p.gx += gx;
+                p.gy += gy;
+                p.gz += gz;
+                p.otherGradientSq += squaredLength(gx, gy, gz);
+                boundaryPairs.push_back({i, gx, gy, gz, kernel});
+            }
         }
         grid[cell].push_back(i);
     }
@@ -227,18 +284,20 @@ double FluidSolver::measureDensity() {
 }
 
 void FluidSolver::correctDensity() {
-    #pragma omp parallel for 
-    for(int i = 0; i < fluidParticles.size(); i++) {
+    const int count = static_cast<int>(fluidParticles.size());
+    #pragma omp parallel for
+    for(int i = 0; i < count; i++) {
         auto& p = fluidParticles[i];
         const double denominator = squaredLength(p.gx, p.gy, p.gz) + p.otherGradientSq;
         // Neighbors are missing at the free surface. Only constrain compression.
         p.lambda = -std::max(0.0, p.density - 1) / (denominator + 0.10);
     }
-    for (int i = 0; i < pairs.size(); i++) {
-        auto& pair = pairs[i];
+    for (const auto& pair : pairs) {
         auto& p = fluidParticles[pair.p];
         auto& q = fluidParticles[pair.q];
-        const double pressure = -0.00008 * std::pow(pair.kernel / referenceKernel, 4);
+        const double ratio = pair.kernel / referenceKernel;
+        const double square = ratio * ratio;
+        const double pressure = -0.00008 * square * square;
         const double factor = p.lambda + q.lambda + pressure;
         p.dx += pair.gx * factor;
         p.dy += pair.gy * factor;
@@ -247,19 +306,19 @@ void FluidSolver::correctDensity() {
         q.dy -= pair.gy * factor;
         q.dz -= pair.gz * factor;
     }
-    // Fluid-boundary corrections
-    #pragma omp parallel for 
-    for (int i = 0; i < boundaryPairs.size(); i++) {
-        auto& pair = boundaryPairs[i];
+    // Multiple wall samples can affect one fluid particle; accumulate in order.
+    for (const auto& pair : boundaryPairs) {
         auto& p = fluidParticles[pair.p];
-        const double pressure = -0.00008 * std::pow(pair.kernel / referenceKernel, 4);
+        const double ratio = pair.kernel / referenceKernel;
+        const double square = ratio * ratio;
+        const double pressure = -0.00008 * square * square;
         const double factor = p.lambda + pressure;
         p.dx += pair.gx * factor;
         p.dy += pair.gy * factor;
         p.dz += pair.gz * factor;
     }
     #pragma omp parallel for 
-    for (int i = 0; i < fluidParticles.size(); i++) {
+    for (int i = 0; i < count; i++) {
         auto& p = fluidParticles[i];
         p.x += p.dx;
         p.y += p.dy;
@@ -270,43 +329,35 @@ void FluidSolver::correctDensity() {
 
 void FluidSolver::step() {
     if (frame >= std::lround(duration / dt)) return;
-    if (frame > 0 && frame % LAYER_RELEASE_SPEED == 0 && frame < NUM_PARTICLE_LAYERS * LAYER_RELEASE_SPEED) {
+    if (frame > 0 && frame % releaseInterval == 0 && frame < releaseLayers * releaseInterval) {
         releaseLayer();
     }
-    #pragma omp parallel for 
-    for (int i = 0; i < fluidParticles.size(); i++) {
+    const int count = static_cast<int>(fluidParticles.size());
+    #pragma omp parallel for
+    for (int i = 0; i < count; i++) {
         auto& p = fluidParticles[i];
         p.oldX = p.x;
         p.oldY = p.y;
         p.oldZ = p.z;
-        p.vy -= 9.81 * dt;
+        p.vy -= gravity * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.z += p.vz * dt;
         confine(p);
     }
-    for (int iteration = 0; iteration < 3; ++iteration) {
+    for (int iteration = 0; iteration < iterations; ++iteration) {
         measureDensity();
         correctDensity();
     }
     compression = measureDensity();
     peak = std::max(peak, compression);
 
-    const double eps = 1e-8;
-    const double minimumDistance = sphere.radius + radius - eps;
-    #pragma omp parallel for 
-    for (int i = 0; i < fluidParticles.size(); i++) {
+    #pragma omp parallel for
+    for (int i = 0; i < count; i++) {
         auto& p = fluidParticles[i];
         p.vx = (p.x - p.oldX) / dt;
         p.vy = (p.y - p.oldY) / dt;
         p.vz = (p.z - p.oldZ) / dt;
-        const bool inside = squaredLength(p.x - sphere.x, p.y - sphere.y, p.z - sphere.z)
-                            < minimumDistance * minimumDistance;
-        if (inside || p.x < radius - eps || p.y < radius - eps || p.z < radius - eps ||
-            p.x > box.width - radius + eps || p.y > box.height - radius + eps ||
-            p.z > box.depth - radius + eps) {
-            ++errors;
-        }
     }
     // Apply XSPH from a common velocity snapshot, after all pair contributions.
     for (const auto& pair : pairs) {
@@ -323,11 +374,28 @@ void FluidSolver::step() {
         q.dy -= dy;
         q.dz -= dz;
     }
-    for (auto& p : fluidParticles) {
+    const double eps = 1e-8;
+    const double minimumDistance = obstacle.radius + radius - eps;
+    int touched = 0, invalid = 0;
+    #pragma omp parallel for reduction(+:touched,invalid)
+    for (int i = 0; i < count; i++) {
+        auto& p = fluidParticles[i];
         p.vx += p.dx;
         p.vy += p.dy;
         p.vz += p.dz;
+        touched += p.touched;
+        const bool inside = squaredLength(p.x - obstacle.x, p.y - obstacle.y, p.z - obstacle.z)
+                            < minimumDistance * minimumDistance;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) ||
+            !std::isfinite(p.vx) || !std::isfinite(p.vy) || !std::isfinite(p.vz) ||
+            inside || p.x < radius - eps || p.y < radius - eps || p.z < radius - eps ||
+            p.x > box.width - radius + eps || p.y > box.height - radius + eps ||
+            p.z > box.depth - radius + eps) {
+            ++invalid;
+        }
     }
+    contacts = touched;
+    errors += invalid;
     ++frame;
     time = frame * dt;
 }

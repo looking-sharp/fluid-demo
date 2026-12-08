@@ -25,6 +25,10 @@ struct FluidSphere {
     double x, y, z, radius;
 };
 
+struct FluidSource {
+    double x, y, z;
+};
+
 struct BoundaryParticle {
     double x, y, z;
 };
@@ -34,17 +38,18 @@ public:
     FluidSolver();
     void reset();
     void step();
+    bool setSourcePosition(double x, double y, double z);
+    bool setSpherePosition(double x, double y, double z);
+    bool setReleaseLayers(int layers);
+    bool setIterations(int count);
+    bool setGravity(double acceleration);
+    const FluidSource& source() const { return releaseCenter; }
+    const FluidSphere& sphere() const { return obstacle; }
 
     const FluidBox box{2.50, 2.30, 1.75};
-    const FluidSphere sphere{1.22, 0.74, 0.86, 0.37};
     const double radius = 0.045;
     const double dt = 1.0 / 75.0;
     const double duration = 4.0;
-
-    int PARTICLE_LAYER_ROWS = 6;
-    int PARTICLE_LAYER_COLS = 6;
-    int NUM_PARTICLE_LAYERS = 16;
-    int LAYER_RELEASE_SPEED = 5;
 
     double time = 0;
     std::vector<FluidParticle> fluidParticles;
@@ -67,16 +72,24 @@ private:
 
     void createBoundaryParticles();
     void releaseLayer();
+    bool overlapsRelease(const FluidSource& center, const FluidSphere& sphere) const;
+    int gridCell(double x, double y, double z) const;
     void confine(FluidParticle& p);
     double measureDensity();
     void correctDensity();
 
     const double spacing = 0.108;
     const double support = 1.9 * spacing;
+    static constexpr int layerRows = 6, layerCols = 6, releaseInterval = 5;
+    FluidSource releaseCenter{box.width / 2, 2.17, box.depth / 2};
+    FluidSphere obstacle{1.22, 0.74, 0.86, 0.37};
+    int releaseLayers = 16, iterations = 3;
+    double gravity = 9.81;
     double densityWeight, gradientWeight, selfDensity, referenceKernel;
     int gridWidth, gridLayer;
     std::array<int, 27> neighborOffsets;
     std::vector<std::vector<std::size_t>> grid;
+    std::vector<std::vector<std::size_t>> boundaryGrid;
     std::vector<Pair> pairs;
     std::vector<BoundaryPair> boundaryPairs;
     int frame = 0, contacts = 0, errors = 0;
