@@ -1,0 +1,110 @@
+% Build from this directory with: tectonic report.tex
+% A full TeX Live installation with acmart also supports: latexmk -pdf report.tex
+% The acmtog layout and author-year citations follow the ACM SIGGRAPH technical
+% paper format. The nonacm option is used because this is a course project.
+\documentclass[acmtog,nonacm]{acmart}
+\citestyle{acmauthoryear}
+\settopmatter{printacmref=false,printfolios=true}
+\setcopyright{none}
+\authorsaddresses{}
+\title{Water Around an Obstacle}
+\subtitle{CS450/550 Introduction to Computer Graphics}
+\author{Tom Sharp}
+\author{Phoenix Jones}
+\author{Yu-Chen Cheng}
+\renewcommand{\shortauthors}{Sharp, Jones, and Cheng}
+
+\begin{document}
+\begin{abstract}
+\textbf{Abstract.} We built a C++ simulation of water particles falling into a box with a fixed sphere. A density solver makes crowded particles move apart, and a collision rule guides them around the sphere. In the default four-second run, 548 of 576 particles touched the sphere. Moving the source to the side reduced that count to 32. Both runs kept every particle inside the tank and outside the obstacle at the end of every step.
+\end{abstract}
+
+\begin{teaserfigure}
+  \centering
+  \begin{minipage}[t]{0.326\textwidth}
+    \centering\includegraphics[width=\linewidth]{figures/release.png}\\
+    \small (a) Release at 0.00 s
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.326\textwidth}
+    \centering\includegraphics[width=\linewidth]{figures/impact.png}\\
+    \small (b) Impact at 0.48 s
+  \end{minipage}\hfill
+  \begin{minipage}[t]{0.326\textwidth}
+    \centering\includegraphics[width=\linewidth]{figures/spread.png}\\
+    \small (c) Spreading at 1.64 s
+  \end{minipage}
+  \caption{Three frames from the default OpenGL run. Blue beads represent water. The first layer starts above the gold sphere, the stream splits around it, and the beads spread across the floor.}
+  \Description{Three views of the same box and stationary gold sphere. A square blue layer falls from above, divides around the sphere, and gathers in a shallow layer on the floor.}
+  \label{fig:fall}
+\end{teaserfigure}
+\maketitle
+
+\section{Introduction}
+A stream of water hits a fixed sphere and splits around it on the way to the tank floor. The flow can look right on screen even when a few particles overlap the sphere. We check their positions after each step to catch that overlap.
+
+We draw each water particle as a small sphere so we can follow it at impact. Moving the source or the sphere before a run changes which particles hit the sphere. We can pause, rotate the view, or replay a run to inspect the flow. We also measure how closely the particles pack together as the stream hits the sphere.
+
+\section{Related Work}
+\citet{muller2003} estimate fluid density from nearby particles. A close neighbor contributes more than a distant one. We use their Poly6 function to estimate density and their Spiky gradient to calculate how to move particles apart.
+
+Position Based Fluids (PBF) corrects particle positions to keep the fluid near a target density \citep{macklin2013}. Our solver predicts where each particle will move, corrects crowded regions, then updates the velocities. At the surface, particles have fewer neighbors on the side facing the air. We let those regions stay below the target density.
+
+\section{Algorithm}
+\paragraph{Release and predict.} The default stream enters from the top in sixteen $6\times6$ layers, one every five steps. Each bead starts with a downward speed of 1.35 scene units per second. Every $1/75$ second, gravity updates the velocity, which we then use to predict the bead's next position.
+
+\paragraph{Estimate density.} For each particle, we search its grid cell and the 26 cells around it. Near a tank wall, that search also finds some of the 2,620 fixed particles just outside the six faces. They let us account for the wall when estimating density. We divide by the density of a uniform grid with the same spacing as the released particles, giving a target ratio of 1.
+
+\paragraph{Correct crowding.} If a particle's density ratio is $\rho_i$, its compression error is $\max(0,\rho_i-1)$. For example, $\rho_i=1.10$ is 10\% above the reference. The solver uses the error and neighbor directions to calculate small changes in position. A weak repulsion helps separate very close neighbors. We repeat the density estimate and position correction three times in each step.
+
+\paragraph{Resolve contact.} Let $\mathbf{p}$ be a predicted particle center, $\mathbf{c}$ the obstacle center, $R$ the obstacle radius, and $r$ the water particle radius. If $\|\mathbf{p}-\mathbf{c}\|<R+r$, the two spheres overlap. We move the particle to
+\begin{equation}
+  \mathbf{p}'=\mathbf{c}+(R+r)\frac{\mathbf{p}-\mathbf{c}}{\|\mathbf{p}-\mathbf{c}\|}.
+\end{equation}
+If the two centers coincide, we move the particle straight up to the same clearance. We also keep each center one particle radius inside the box. We apply these checks after prediction and after every density correction because either operation can move a particle into a solid. Finally, we calculate velocity from the change in position and lightly smooth neighboring particle velocities (XSPH).
+
+\section{Results}
+Each run lasted four simulated seconds (300 steps). In the default setup, the source was at $(1.25,2.17,0.875)$ and the sphere was at $(1.22,0.74,0.86)$. The sphere radius was 0.37 scene units and the water particle radius was 0.045. In Table~\ref{tab:runs}, each test changes one setting from the default. We count each particle once if it touches the sphere. Peak compression is the largest density excess found in any particle after the last correction of a step, measured over the full run.
+
+\begin{table}[htbp]
+  \caption{Four-second runs. Moving the source or sphere changes which beads hit. Reducing the number of density corrections changes how tightly the beads pack.}
+  \label{tab:runs}
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Setup & Released & Touched & Peak compression \\
+    \midrule
+    Default & 576 & 548 & 5.87\% \\
+    Source to the left & 576 & 32 & 6.82\% \\
+    Sphere off center & 576 & 96 & 5.88\% \\
+    One correction & 576 & 560 & 13.53\% \\
+    Twice as many layers & 1,152 & 1,094 & 5.87\% \\
+    One-third gravity & 576 & 520 & 3.01\% \\
+    Zero gravity & 576 & 126 & 1.93\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Contact with the sphere.} The first particles hit the sphere at step 26 (0.35 s). By 0.48 s, 83 had touched it, and the stream had split around the sphere (Figure~\ref{fig:fall}). By the end of the run, 548 particles had touched it. Moving the source left to $x=0.55$ reduced that count to 32. Moving the sphere to $(1.80,0.90,1.12)$ with the source in its original position gave 96. In all seven setups, no particle ended a step inside the sphere or beyond a wall by more than $10^{-8}$ scene units. All positions and velocities stayed finite.
+
+\paragraph{Particle density.} With one correction per step, peak compression rose from 5.87\% to 13.53\%. The three corrections in the default run kept the particles from packing as tightly. We checked the grid search against a slower calculation that examined every particle pair. At eight frames in the default run, the peak densities from the two methods agreed to within $10^{-14}$.
+
+\paragraph{Gravity.} Water still reached the sphere with gravity turned off because the particles already had a downward speed when we released them. To check gravity on its own, we tracked the average height of one layer for ten steps before it hit anything. From an initial height of 2.17, the layer fell to 1.9900 with zero gravity and to 1.8941 with a downward acceleration of 9.81. Both heights agreed with the values calculated from the release speed and time step to within $3\times10^{-15}$ scene units.
+
+\paragraph{Frame time.} On an Apple M2, doubling the particle count from 576 to 1,152 roughly doubled the average frame time, from 5.56 ms to 11.13 ms. We timed the last 90 frames of one run at each size, after all particles had been released. The timing included the simulation step, saving particle positions, and drawing the frame. We used a single solver thread in a Release build and a hidden $960\times600$ OpenGL window with display synchronization off.
+
+\section{Future Work}
+The sphere stays fixed during each run. A useful next test would be to move it sideways through the falling stream and track the closest distance between the sphere and each particle during a step. That would show whether an end-of-step check misses a contact. We would also like to draw a continuous water surface. Switching back to the particle view would show whether that surface follows the stream as it splits around the sphere.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\section{Division of Tasks}
+Yu-Chen Cheng wrote up the sphere collision test for the proposal and shared the first working 3D fluid demo. Yu-Chen also prepared the slides and speaker notes and uploaded the slides to Canvas.
+
+For the local version, Yu-Chen added keyboard controls to move the water source and sphere and wrote tests to check whether any particle ended a step inside the sphere or outside the tank. Yu-Chen compared seven setups, measured frame times with 576 and 1,152 particles, and wrote the report draft.
+
+\section{Challenges}
+A particle can look as though it has sunk into the sphere while its center is still outside. Using the sum of the two radii catches that overlap. Counting hits took a separate check. A particle may slide along the sphere for several steps, so we count only its first contact.
+
+Particles can bunch up on impact and spread out again by the last frame. A final image would miss that brief crowding. Along with the boundary checks at each step, we record the highest compression reached during the run.
+
+\end{document}
