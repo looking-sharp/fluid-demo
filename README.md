@@ -1,55 +1,39 @@
-# fluidDemo
+# Water Around an Obstacle
 
-## Building
+A four-second 3D particle simulation based on *Position Based Fluids*. Water falls from a source, strikes a sphere and spreads across the floor. The program opens its own window and takes no model file or command-line arguments.
 
-You will need an installation of CMake and a C++ compiler to build the project. Install CMake from their [official website](https://cmake.org/download/), or use your system's package manager. For example, on Debian distributions, you can install CMake with:
+## Build and run
 
-```bash
-sudo apt-get update
-sudo apt-get install cmake
+Use CMake 3.16 or later, a C++14 compiler and a desktop OpenGL driver. The GLFW source is included. OpenMP is optional. On macOS, install the Xcode Command Line Tools and CMake. On Windows, use a C++ installation of Visual Studio and CMake. Linux also needs the development packages for OpenGL and the GLFW window backends that you enable.
+
+From this directory:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
 ```
 
-After installing CMake, you can build the project by first creating a build directory and navigating into it:
+On macOS and Linux with the default single-configuration generator, run `./build/fluid_demo`. With Visual Studio on Windows, run `.\build\Release\fluid_demo.exe`.
 
-```bash
-mkdir build
-cd build
-```
+## Controls
 
-Then, run CMake to configure the project and generate the build files:
+| Action | Keys |
+| --- | --- |
+| Rotate the view | Drag with the left mouse button or use the arrow keys |
+| Show or hide the stationary wall particles | B |
+| Select the water source or sphere for placement | 1 for the source, 2 for the sphere |
+| Move the selected object | A/D for x, Q/E for height, W/S for z |
+| Pause or resume | Space |
+| Replay a completed run from its first frame | P, or Space at the end |
+| Simulate again with the current placement | R |
+| Close the window | Esc |
 
-```bash
-cmake ..
-```
+Selecting an object pauses the scene. Moving it starts a new recording at time zero. Press Space to run the new setup. The title bar shows the current mode, particle count, sphere contacts and boundary errors.
 
-**Note**: Some Linux distributions do not have all the required libraries out-of-box to build GLFW. GLFW will report such libraries at this step for which you will need to install as-needed.
+## Check the solver
 
-Depending on your operating system, the generated build files will differ. On Linux and macOS, CMake will generate Makefiles by default, while on Windows, it will generate Visual Studio solution files.
+From the build directory, run `ctest -C Release --output-on-failure`. The test checks the emitted particle count and collision geometry at each step. It also compares repeated runs, different numbers of density corrections, an offset placement and a larger particle count. To build without OpenMP, add `-DFLUID_ENABLE_OPENMP=OFF` to the configuration command.
 
-### Linux and macOS
+## Report
 
-To build the project on Linux or macOS, you can use the following command from the build directory:
-
-```bash
-make
-```
-
-### Windows
-
-Open the generated Visual Studio solution file (`.sln` or `.slnx`) in the build directory. Build by right-clicking on `fluidDemo` in the Solution Explorer and selecting "Build".
-
-## Running the Program
-
-The program takes a single command-line argument, which is the path to a PLY file. You can run the program from the command line as follows:
-
-```bash
-./fluid_demo
-```
-
-You may also run the program in an IDE of your choice. Be sure to set command line arguments there.
-
-
-### Controls
-
-- Left-click and drag or arrow keys to rotate view.
-- B to toggle boundry particle rendering
+Open `report/report.pdf` to read the report. To rebuild it, run `latexmk -pdf report.tex` from `report/` in a TeX installation with the ACM `acmart` class, or run `tectonic report.tex` using its TeX bundle.
