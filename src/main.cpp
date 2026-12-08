@@ -8,17 +8,55 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <vector>
 
 namespace {
 constexpr double pi = 3.14159265358979323846;
-bool RENDER_BOUNDRY_PARTICLES = false;
+enum class Placement { none, source, sphere };
+
+struct DisplayPoint { float x, y, z; };
+
+struct Frame {
+    double time, compression;
+    int contacts, errors;
+    std::vector<DisplayPoint> particles;
+};
 
 struct Demo {
     FluidSolver sim;
+    std::vector<Frame> recording;
+    std::size_t frameIndex = 0;
+    Placement placement = Placement::none;
     double yaw = 0.51, pitch = 0.24;
     double mouseX = 0, mouseY = 0;
     double previousTick = 0, elapsed = 0, nextTitleUpdate = 0;
-    bool running = true, dragging = false;
+    bool running = true, replaying = false, dragging = false;
+    bool showBoundary = false, moveBlocked = false;
+
+    Demo() { recordFrame(); }
+
+    void recordFrame() {
+        recording.push_back({sim.time, sim.maxCompression(), sim.contactCount(), sim.boundaryErrors(), {}});
+        auto& points = recording.back().particles;
+        points.reserve(sim.fluidParticles.size());
+        for (const auto& p : sim.fluidParticles)
+            points.push_back({static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+        frameIndex = recording.size() - 1;
+    }
+
+    void newRecording(bool startImmediately) {
+        recording.clear();
+        recordFrame();
+        running = startImmediately;
+        replaying = false;
+        elapsed = 0;
+    }
+
+    void startReplay() {
+        frameIndex = 0;
+        elapsed = 0;
+        replaying = running = true;
+    }
 };
 
 bool finished(const FluidSolver& sim) {
@@ -34,6 +72,31 @@ void rotate(Demo& demo, double dx, double dy) {
     demo.pitch = std::max(0.08, std::min(1.02, demo.pitch + dy));
 }
 
+void movePlacement(Demo& demo, int key) {
+    const double increment = 0.10;
+    double dx = 0, dy = 0, dz = 0;
+    switch (key) {
+        case GLFW_KEY_A: dx = -increment; break;
+        case GLFW_KEY_D: dx =  increment; break;
+        case GLFW_KEY_Q: dy = -increment; break;
+        case GLFW_KEY_E: dy =  increment; break;
+        case GLFW_KEY_W: dz = -increment; break;
+        case GLFW_KEY_S: dz =  increment; break;
+        default: return;
+    }
+    bool moved;
+    if (demo.placement == Placement::source) {
+        const auto& p = demo.sim.source();
+        moved = demo.sim.setSourcePosition(p.x + dx, p.y + dy, p.z + dz);
+    } else {
+        const auto& p = demo.sim.sphere();
+        moved = demo.sim.setSpherePosition(p.x + dx, p.y + dy, p.z + dz);
+    }
+    if (moved) demo.newRecording(false);
+    demo.moveBlocked = !moved;
+    demo.nextTitleUpdate = 0;
+}
+
 void keyPressed(GLFWwindow* window, int key, int, int action, int) {
     if (action == GLFW_RELEASE) return;
     Demo& demo = demoFor(window);
@@ -43,17 +106,31 @@ void keyPressed(GLFWwindow* window, int key, int, int action, int) {
         case GLFW_KEY_UP:    rotate(demo, 0, 0.08); return;
         case GLFW_KEY_DOWN:  rotate(demo, 0, -0.08); return;
         case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(window, GLFW_TRUE); return;
-        case GLFW_KEY_B: RENDER_BOUNDRY_PARTICLES = !RENDER_BOUNDRY_PARTICLES; return;
+        case GLFW_KEY_B:
+            if (action == GLFW_PRESS) demo.showBoundary = !demo.showBoundary;
+            return;
     }
-    if (action != GLFW_PRESS || (key != GLFW_KEY_R && key != GLFW_KEY_SPACE)) return;
-    if (key == GLFW_KEY_R || finished(demo.sim)) {
+    if (demo.placement != Placement::none) movePlacement(demo, key);
+    if (action != GLFW_PRESS) return;
+    if (key == GLFW_KEY_1 || key == GLFW_KEY_2) {
+        demo.placement = key == GLFW_KEY_1 ? Placement::source : Placement::sphere;
+        demo.running = false;
+        demo.moveBlocked = false;
+    } else if (key == GLFW_KEY_R) {
+        demo.placement = Placement::none;
         demo.sim.reset();
-        demo.running = true;
-    } else {
-        demo.running = !demo.running;
-    }
+        demo.newRecording(true);
+    } else if (key == GLFW_KEY_P && finished(demo.sim)) {
+        demo.placement = Placement::none;
+        demo.startReplay();
+    } else if (key == GLFW_KEY_SPACE) {
+        demo.placement = Placement::none;
+        if (finished(demo.sim) && demo.frameIndex + 1 == demo.recording.size())
+            demo.startReplay();
+        else
+            demo.running = !demo.running;
+    } else return;
     demo.previousTick = glfwGetTime();
-    demo.elapsed = 0;
     demo.nextTitleUpdate = 0;
 }
 
@@ -163,11 +240,12 @@ void draw(GLFWwindow* window, const Demo& demo, GLuint obstacleMesh, GLuint bead
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor3ub(204, 157, 106);
-    const auto& sphere = sim.sphere;
+    const auto& sphere = sim.sphere();
     drawSphere(obstacleMesh, sphere.x, sphere.y, sphere.z, sphere.radius);
     glColor3ub(65, 210, 227);
-    for (const auto& p : sim.fluidParticles) drawSphere(beadMesh, p.x, p.y, p.z, sim.radius);
-    if (RENDER_BOUNDRY_PARTICLES) {
+    for (const auto& p : demo.recording[demo.frameIndex].particles)
+        drawSphere(beadMesh, p.x, p.y, p.z, sim.radius);
+    if (demo.showBoundary) {
         glColor4ub(255, 140, 50, 32);
         for (const auto& p : sim.boundaryParticles) drawSphere(beadMesh, p.x, p.y, p.z, sim.radius / 1.5f);
     }
@@ -176,15 +254,50 @@ void draw(GLFWwindow* window, const Demo& demo, GLuint obstacleMesh, GLuint bead
 
 void updateTitle(GLFWwindow* window, const Demo& demo) {
     const auto& sim = demo.sim;
-    const char* action = finished(sim) ? "Complete (Space to replay)"
-                       : demo.running ? "Space to pause" : "Paused (Space to resume)";
     char title[256];
-    std::snprintf(title, sizeof(title),
-        "Water Around an Obstacle | %.2f s | %zu particles | %d touched | %d boundary errors"
-        " | %.1f%% compression | %s | R restart | Drag/arrows rotate",
-        sim.time, sim.fluidParticles.size(), sim.contactCount(), sim.boundaryErrors(),
-        100 * sim.maxCompression(), action);
+    if (demo.placement != Placement::none) {
+        const bool source = demo.placement == Placement::source;
+        const auto& s = sim.source();
+        const auto& b = sim.sphere();
+        std::snprintf(title, sizeof(title),
+            "Place %s (%.2f, %.2f, %.2f) | %sA/D X, Q/E Y, W/S Z | 1 source, 2 sphere | Space continue",
+            source ? "source" : "sphere", source ? s.x : b.x, source ? s.y : b.y,
+            source ? s.z : b.z, demo.moveBlocked ? "Move blocked | " : "");
+    } else {
+        const auto& frame = demo.recording[demo.frameIndex];
+        const char* action = finished(sim) && demo.frameIndex + 1 == demo.recording.size()
+            ? "Complete (Space to replay)" : demo.running ? "Space pause" : "Paused (Space resume)";
+        std::snprintf(title, sizeof(title),
+            "Water Around an Obstacle | %s %.2f s | %s | %zu particles, %d touched, %d boundary errors, "
+            "%.1f%% compression | R restart | 1/2 place",
+            demo.replaying ? "Replay" : "Run", frame.time, action, frame.particles.size(),
+            frame.contacts, frame.errors, 100 * frame.compression);
+    }
     glfwSetWindowTitle(window, title);
+}
+
+void tick(Demo& demo, double now) {
+    const double delta = now - demo.previousTick;
+    demo.previousTick = now;
+    if (!demo.running) return;
+    if (demo.replaying) {
+        // A late redraw skips to the recorded time without stepping the solver.
+        demo.elapsed += delta;
+        while (demo.frameIndex + 1 < demo.recording.size() &&
+               demo.recording[demo.frameIndex + 1].time <= demo.elapsed)
+            ++demo.frameIndex;
+        if (demo.frameIndex + 1 < demo.recording.size()) return;
+    } else {
+        demo.elapsed += std::min(delta, 0.12);
+        while (demo.elapsed >= demo.sim.dt && !finished(demo.sim)) {
+            demo.sim.step();
+            demo.recordFrame();
+            demo.elapsed -= demo.sim.dt;
+        }
+        if (!finished(demo.sim)) return;
+    }
+    demo.running = false;
+    demo.nextTitleUpdate = 0;
 }
 }  // namespace
 
@@ -221,21 +334,14 @@ int main() {
     const GLuint obstacleMesh = makeSphereMesh(32, 48);
     const GLuint beadMesh = makeSphereMesh(8, 12);
 
+    std::cout << "Drag or arrows: rotate | B: show boundary particles | Esc: quit\n"
+              << "1: place source | 2: place sphere | A/D: X | Q/E: Y | W/S: Z\n"
+              << "Moving starts a new setup at time zero. Space: pause/resume or replay a completed run.\n"
+              << "P: play completed recording from the start | R: run again with current placement\n";
     demo.previousTick = glfwGetTime();
     while (!glfwWindowShouldClose(window)) {
         const double now = glfwGetTime();
-        if (demo.running) {
-            demo.elapsed += std::min(now - demo.previousTick, 0.12);
-            while (demo.elapsed >= demo.sim.dt && !finished(demo.sim)) {
-                demo.sim.step();
-                demo.elapsed -= demo.sim.dt;
-            }
-            if (finished(demo.sim)) {
-                demo.running = false;
-                demo.nextTitleUpdate = 0;
-            }
-        }
-        demo.previousTick = now;
+        tick(demo, now);
         if (now >= demo.nextTitleUpdate) {
             updateTitle(window, demo);
             demo.nextTitleUpdate = now + 0.1;
