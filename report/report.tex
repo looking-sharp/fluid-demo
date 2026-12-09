@@ -100,11 +100,15 @@ The sphere stays fixed during each run. A useful next test would be to move it s
 \section{Division of Tasks}
 Yu-Chen Cheng wrote up the sphere collision test for the proposal and shared the first working 3D fluid demo. Yu-Chen also prepared the slides and speaker notes and uploaded the slides to Canvas.
 
+Tom Sharp did the initial research on the algorithm used for this project, researched and implemented particle collisions with the box boundary, and optimized the fluid sim algorithm. Tom Sharp also laid out the initial customization features for the UI segment.
+
 For the local version, Yu-Chen added keyboard controls to move the water source and sphere and wrote tests to check whether any particle ended a step inside the sphere or outside the tank. Yu-Chen compared seven setups, measured frame times with 576 and 1,152 particles, and wrote the report draft.
 
 \section{Challenges}
 A particle can look as though it has sunk into the sphere while its center is still outside. Using the sum of the two radii catches that overlap. Counting hits took a separate check. A particle may slide along the sphere for several steps, so we count only its first contact.
 
 Particles can bunch up on impact and spread out again by the last frame. A final image would miss that brief crowding. Along with the boundary checks at each step, we record the highest compression reached during the run.
+
+The ability of this algorithm to be a real-time algorithm relies a lot on the system used. For Windows, the simulation could take up to a minute to simulate 4 seconds, whereas on MacOS, the simulation could run in real time. Several optimizations were made to help this issue including parallelizing segments of code, using fast calculation approximations instead of the completely accurate ones (e.g. fast inverse square root), altering the number of times the density check and fix loop ran, and altering the boundary particle system to make it more efficient. All of these helped to keep the algorithm real-time at the expense of having an extremely realistic product.
 
 \end{document}
