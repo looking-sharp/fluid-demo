@@ -13,6 +13,7 @@
 namespace {
 constexpr double pi = 3.14159265358979323846;
 enum class Placement { none, source, sphere };
+const double playbackSpeeds[] = {0.25, 0.5, 1.0, 1.5, 2.0};
 
 struct DisplayPoint { float x, y, z; };
 
@@ -32,6 +33,7 @@ struct Demo {
     double previousTick = 0, elapsed = 0, nextTitleUpdate = 0;
     bool running = true, replaying = false, dragging = false;
     bool showBoundary = false, moveBlocked = false;
+    int speedIndex = 2;
 
     Demo() { recordFrame(); }
 
@@ -57,6 +59,16 @@ struct Demo {
         elapsed = 0;
         replaying = running = true;
     }
+
+    void seekFrame(long index){
+        index = std::max(0L, std::min(index, static_cast<long>(recording.size()) - 1));
+        frameIndex = static_cast<std::size_t>(index);
+        elapsed = recording[frameIndex].time;
+        replaying = true;
+        running = false;
+    }
+
+
 };
 
 bool finished(const FluidSolver& sim) {
@@ -108,6 +120,24 @@ void keyPressed(GLFWwindow* window, int key, int, int action, int) {
         case GLFW_KEY_ESCAPE: glfwSetWindowShouldClose(window, GLFW_TRUE); return;
         case GLFW_KEY_B:
             if (action == GLFW_PRESS) demo.showBoundary = !demo.showBoundary;
+            return;
+
+            //replay control keys
+        case GLFW_KEY_COMMA: //last frame
+            demo.seekFrame(static_cast<long>(demo.frameIndex) - 1);
+            demo.nextTitleUpdate = 0;
+            return;
+        case GLFW_KEY_PERIOD: //next frame
+            demo.seekFrame(static_cast<long>(demo.frameIndex) + 1);
+            demo.nextTitleUpdate = 0;
+            return;
+        case GLFW_KEY_LEFT_BRACKET: //slow down
+            if (action == GLFW_PRESS) demo.speedIndex = std::max(0, demo.speedIndex - 1);
+            demo.nextTitleUpdate = 0;
+            return;
+        case GLFW_KEY_RIGHT_BRACKET: //speed up
+            if (action == GLFW_PRESS) demo.speedIndex = std::min(4, demo.speedIndex + 1);
+            demo.nextTitleUpdate = 0;
             return;
     }
     if (demo.placement != Placement::none) movePlacement(demo, key);
@@ -268,9 +298,9 @@ void updateTitle(GLFWwindow* window, const Demo& demo) {
         const char* action = finished(sim) && demo.frameIndex + 1 == demo.recording.size()
             ? "Complete (Space to replay)" : demo.running ? "Space pause" : "Paused (Space resume)";
         std::snprintf(title, sizeof(title),
-            "Water Around an Obstacle | %s %.2f s | %s | %zu particles, %d touched, %d boundary errors, "
+            "Water Around an Obstacle | %s %.2f s %gx | %s | %zu particles, %d touched, %d boundary errors, "
             "%.1f%% compression | R restart | 1/2 place",
-            demo.replaying ? "Replay" : "Run", frame.time, action, frame.particles.size(),
+            demo.replaying ? "Replay" : "Run", frame.time, playbackSpeeds[demo.speedIndex], action, frame.particles.size(),
             frame.contacts, frame.errors, 100 * frame.compression);
     }
     glfwSetWindowTitle(window, title);
@@ -282,11 +312,13 @@ void tick(Demo& demo, double now) {
     if (!demo.running) return;
     if (demo.replaying) {
         // A late redraw skips to the recorded time without stepping the solver.
-        demo.elapsed += delta;
+        demo.elapsed += delta * playbackSpeeds[demo.speedIndex];
         while (demo.frameIndex + 1 < demo.recording.size() &&
                demo.recording[demo.frameIndex + 1].time <= demo.elapsed)
             ++demo.frameIndex;
         if (demo.frameIndex + 1 < demo.recording.size()) return;
+        if (!finished(demo.sim)) { demo.replaying = false; demo.elapsed = 0; return; } //fix to allow replay to continue into a new run
+
     } else {
         demo.elapsed += std::min(delta, 0.12);
         while (demo.elapsed >= demo.sim.dt && !finished(demo.sim)) {
