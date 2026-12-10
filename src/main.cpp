@@ -14,6 +14,7 @@ namespace {
 constexpr double pi = 3.14159265358979323846;
 enum class Placement { none, source, sphere };
 const double playbackSpeeds[] = {0.25, 0.5, 1.0, 1.5, 2.0};
+const double sliderMargin = 24, sliderBottom = 28, sliderHeight = 6; //dims of the replay slider
 
 struct DisplayPoint { float x, y, z; };
 
@@ -31,9 +32,10 @@ struct Demo {
     double yaw = 0.51, pitch = 0.24;
     double mouseX = 0, mouseY = 0;
     double previousTick = 0, elapsed = 0, nextTitleUpdate = 0;
-    bool running = true, replaying = false, dragging = false;
+    bool running = true, replaying = false, dragging = false, scrubbing = false;
     bool showBoundary = false, moveBlocked = false;
     int speedIndex = 2;
+    bool enableSlider = true;
 
     Demo() { recordFrame(); }
 
@@ -66,6 +68,10 @@ struct Demo {
         elapsed = recording[frameIndex].time;
         replaying = true;
         running = false;
+    }
+
+    std::size_t totalFrames() const { //total count of all frames
+        return static_cast<std::size_t>(std::lround(sim.duration / sim.dt)) + 1;
     }
 
 
@@ -139,6 +145,10 @@ void keyPressed(GLFWwindow* window, int key, int, int action, int) {
             if (action == GLFW_PRESS) demo.speedIndex = std::min(4, demo.speedIndex + 1);
             demo.nextTitleUpdate = 0;
             return;
+        case GLFW_KEY_SLASH: //toggle slider
+            if (action == GLFW_PRESS) demo.enableSlider = !demo.enableSlider;
+            demo.nextTitleUpdate = 0;
+            return;
     }
     if (demo.placement != Placement::none) movePlacement(demo, key);
     if (action != GLFW_PRESS) return;
@@ -164,11 +174,35 @@ void keyPressed(GLFWwindow* window, int key, int, int action, int) {
     demo.nextTitleUpdate = 0;
 }
 
+bool onSlider(GLFWwindow* window, double x, double y) {
+    int width, height;
+    glfwGetWindowSize(window, &width, &height);
+    const double bottom = height - sliderBottom, top = bottom - sliderHeight;
+    return x >= sliderMargin - 8 && x <= width - sliderMargin + 8 && y >= top - 10 && y <= bottom + 10;
+}
+
+void scrubTo(GLFWwindow* window, Demo& demo, double x) {
+    int width, height;
+    glfwGetWindowSize(window, &width, &height);
+    const double fraction = (x - sliderMargin) / (width - 2 * sliderMargin);
+    demo.placement = Placement::none;
+    demo.seekFrame(std::lround(fraction * (demo.totalFrames() - 1)));
+    demo.nextTitleUpdate = 0;
+}
+
 void mouseButton(GLFWwindow* window, int button, int action, int) {
-    if (button != GLFW_MOUSE_BUTTON_LEFT) return;
     Demo& demo = demoFor(window);
-    demo.dragging = action == GLFW_PRESS;
     glfwGetCursorPos(window, &demo.mouseX, &demo.mouseY);
+    if (action == GLFW_RELEASE) {
+        demo.dragging = demo.scrubbing = false;
+        return;
+    }
+    if (demo.enableSlider && onSlider(window, demo.mouseX, demo.mouseY)) {
+        demo.scrubbing = true;
+        scrubTo(window, demo, demo.mouseX);
+    } else {
+        demo.dragging = true;
+    }
 }
 
 void mouseMove(GLFWwindow* window, double x, double y) {
@@ -176,6 +210,8 @@ void mouseMove(GLFWwindow* window, double x, double y) {
     if (demo.dragging) rotate(demo, (x - demo.mouseX) * 0.009, (y - demo.mouseY) * 0.006);
     demo.mouseX = x;
     demo.mouseY = y;
+    if (demo.scrubbing) scrubTo(window, demo, x);
+    else if (demo.dragging) rotate(demo, (x - demo.mouseX) * 0.009, (y - demo.mouseY) * 0.006);
 }
 
 // Store a unit sphere in a display list so every bead reuses the same mesh.
@@ -239,6 +275,42 @@ void drawTank(const FluidBox& box) {
     glEnd();
 }
 
+void rect(double x0, double y0, double x1, double y1) {
+    glVertex2d(x0, y0); glVertex2d(x1, y0); glVertex2d(x1, y1); glVertex2d(x0, y1);
+}
+
+void drawSlider(GLFWwindow* window, const Demo& demo) { //draws the slider at the bottom of the window to show progress of the simulation
+    if (demo.enableSlider == false) return;
+    int width, height;
+    glfwGetWindowSize(window, &width, &height);
+    const double left = sliderMargin, right = width - sliderMargin;
+    const double bottom = height - sliderBottom, top = bottom - sliderHeight;
+    const double last = demo.totalFrames() - 1;
+    const double recorded = left + (right - left) * (demo.recording.size() - 1) / last;
+    const double played = left + (right - left) * demo.frameIndex / last;
+    
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, width, height, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+
+    glBegin(GL_QUADS);
+    glColor3ub(43, 83, 91);
+    rect(left, top, right, bottom);
+    glColor3ub(83, 121, 131);
+    rect(left, top, recorded, bottom);
+    glColor3ub(65, 210, 227);
+    rect(left, top, played, bottom);
+    glColor3ub(255, 255, 255);
+    rect(played - 5, top - 5, played + 5, bottom + 5);
+    glEnd();
+
+    glEnable(GL_DEPTH_TEST);
+}
+
 void draw(GLFWwindow* window, const Demo& demo, GLuint obstacleMesh, GLuint beadMesh) {
     int width, height;
     glfwGetFramebufferSize(window, &width, &height);
@@ -279,6 +351,7 @@ void draw(GLFWwindow* window, const Demo& demo, GLuint obstacleMesh, GLuint bead
         glColor4ub(255, 140, 50, 32);
         for (const auto& p : sim.boundaryParticles) drawSphere(beadMesh, p.x, p.y, p.z, sim.radius / 1.5f);
     }
+    drawSlider(window, demo);
     glfwSwapBuffers(window);
 }
 
