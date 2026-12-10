@@ -13,16 +13,21 @@ double squaredLength(double x, double y, double z) {
 double clampToWall(double value, double radius, double extent) {
     return std::min(extent - radius, std::max(radius, value));
 }
-
-float inverse_sqrt(float number) {
-    // Retain the original approximation on both 32-bit and 64-bit hosts.
-    std::uint32_t bits;
-    static_assert(sizeof(bits) == sizeof(number), "Expected a 32-bit float");
-    std::memcpy(&bits, &number, sizeof(bits));
-    bits = 0x5f3759dfu - (bits >> 1);
-    float estimate;
-    std::memcpy(&estimate, &bits, sizeof(estimate));
-    return estimate * (1.5f - 0.5f * number * estimate * estimate);
+/**
+ * @brief fast inverse square root calculation
+ * @param number number to inverse sqrt
+ * @return the approx inverse sqrt of that number
+ */
+float inverse_sqrt(float number)
+{
+    const float threehalfs = 1.5F;
+    float x2 = number * 0.5F;
+    float y = number;
+    std::int32_t i; std::memcpy(&i, &y, 4); // adjusted floating floating point trick to work on mac, as longs are 8 bytes on mac and 4 bytes on windows
+    i = 0x5f3759df - (i >> 1);
+    std::memcpy(&y, &i, 4);
+    y = y * (threehalfs - (x2 * y * y));
+    return y;
 }
 }
 
