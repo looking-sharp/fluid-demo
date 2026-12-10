@@ -104,7 +104,7 @@ Tom Sharp did the initial research on the algorithm used for this project, resea
 
 For the local version, Yu-Chen added keyboard controls to move the water source and sphere and wrote tests to check whether any particle ended a step inside the sphere or outside the tank. Yu-Chen compared seven setups, measured frame times with 576 and 1,152 particles, and wrote the report draft.
 
-Phoenix Jones built the replay viewer on top of the recorded frames. It has a timeline slider for jumping to any point in a run, frame-by-frame stepping, and adjustable playback speed. Phoenix also fixed a fast inverse square root bug that broke the simulation math on macOS, began a shader-based renderer, and prototyped metaball shaders.
+Phoenix Jones built the replay viewer on top of the recorded frames. It has a timeline slider for jumping to any point in a run, frame-by-frame stepping, and adjustable playback speed. Phoenix also fixed a fast inverse square root bug that broke the simulation math on macOS. 
 
 \section{Challenges}
 A particle can look as though it has sunk into the sphere while its center is still outside. Using the sum of the two radii catches that overlap. Counting hits took a separate check. A particle may slide along the sphere for several steps, so we count only its first contact.

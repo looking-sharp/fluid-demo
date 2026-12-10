@@ -20,13 +20,19 @@ On macOS and Linux with the default single-configuration generator, run `./build
 | Action | Keys |
 | --- | --- |
 | Rotate the view | Drag with the left mouse button or use the arrow keys |
-| Show or hide the stationary wall particles | B |
-| Select the water source or sphere for placement | 1 for the source, 2 for the sphere |
-| Move the selected object | A/D for x, Q/E for height, W/S for z |
-| Pause or resume | Space |
-| Replay a completed run from its first frame | P, or Space at the end |
-| Simulate again with the current placement | R |
-| Close the window | Esc |
+| Show or hide the stationary wall particles | `B` |
+| Select the water source or sphere for placement | `1` for the source, `2` for the sphere |
+| Move the selected object | `A`/`D` for x, `Q`/`E` for height, `W`/`S` for z |
+| Pause or resume | `Space` |
+| Replay a completed run from its first frame | `P`, or `Space` at the end |
+| Simulate again with the current placement | `R` |
+| Close the window | `Esc` |
+
+### In Replay Mode
+| Action | Keys |
+| --- | --- |
+| Change frame | Click and drag slider or `,` for previous frame and `.` for next frame |
+| Change replay speed | `[` for slower speed and `]` for faster speed |
 
 Selecting an object pauses the scene. Moving it starts a new recording at time zero. Press Space to run the new setup. The title bar shows the current mode, particle count, sphere contacts and boundary errors.
 
